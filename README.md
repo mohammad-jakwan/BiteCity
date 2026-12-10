@@ -1,0 +1,83 @@
+# Night Watch — Byte City Mission 01 (RUET CSE Fest 2K27)
+
+A real-time fraud rule engine for the Byte City Bank night. One HTTP service with two endpoints:
+
+| Method | Path      | What it does |
+|--------|-----------|--------------|
+| GET    | `/health` | `{"status":"ok"}` |
+| POST   | `/decide` | one event in, one decision out (Problem Statement §7–§8) |
+
+## How it works
+
+```
+POST /decide
+   │
+   ├─ validation.py   400 errors (MALFORMED_JSON, MISSING_FIELD, INVALID_FIELD, UNKNOWN_TYPE, ...)
+   ├─ main.py         UNKNOWN_SESSION / UNKNOWN_ACCOUNT, routes to the night's Session
+   └─ session.py      per-night state
+        ├─ ordering     events wait in a buffer until every earlier seq is done;
+        │               a missing seq is given up after gap_timeout_ms (late copy → 409 STALE_SEQ)
+        ├─ idempotency  duplicate seq → the stored answer; different payload → 409 PAYLOAD_MISMATCH
+        ├─ ledger       balances, holds (reserve / release / capture), freezes, INTERNAL credits
+        └─ pipeline     money in → frozen → funds → rule engine → hold capacity → freeze → apply
+compiler.py   ruleset English → compiled rules (cached by text)
+   ├─ parser.py   deterministic translator for the desk's conventions (Rule Language §1.7)
+   └─ llm.py      Gemini fallback, only for a rule the parser is unsure about
+rules.py      evaluates conditions (strict types, missing → false, NFC + lower-case contains_any)
+features.py   built-in facts and all f.* history features (generic: kind / types / key / window)
+keywords.py   the keyword table as data
+```
+
+Design decisions
+- **One process, in-memory state.** Every night is isolated by `session_id`. Run with exactly one worker.
+- **Strict seq order.** Events of a night are applied one at a time in seq order, so a rush of 30
+  concurrent requests for the same account can never overspend.
+- **Always ACK rulesets.** A 422 is never the expected answer, so the service always ACKs
+  `SESSION_START` / `RULES_UPDATE` and uses its best translation.
+- **Assumption:** when several matched rules disagree (none with stop), the most severe decision wins
+  (DECLINE > HOLD > APPROVE); `reason_codes` lists matched rules' reasons in evaluation order,
+  de-duplicated (`rules.py: run_rules`).
+
+## Run locally
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+python tests/replay.py http://localhost:8000 Night_Watch_Night_0.json
+```
+
+## Tests
+
+```bash
+python tests/test_parser.py                      # 61 paraphrases of the desk's rules
+python tests/test_parser_batch2.py               # 39 harder paraphrases
+python tests/test_parser_batch3.py               # 22 more (outcome-first, nesting, not)
+python tests/replay.py   http://localhost:8000 tests/Night_Watch_Night_0.json
+python tests/test_engine.py http://localhost:8000   # validation, ordering, ledger, features
+python tests/load_test.py   http://localhost:8000   # 6 nights at once, 30-request rushes + duplicates
+```
+
+## Deploy (Ubuntu VM)
+
+```bash
+git clone <this repo> night-watch && cd night-watch
+sudo bash deploy/setup.sh          # installs the service (systemd) + Caddy HTTPS
+echo 'GEMINI_API_KEY=your-key' | sudo tee .env && sudo systemctl restart nightwatch   # optional fallback
+```
+The script prints the public base URL (`https://<ip>.sslip.io`).
+
+### Other hosts (Railway / Render / Koyeb / Fly)
+Use the `Dockerfile` (or `Procfile`). Keep **one instance, no autoscaling, no sleeping**
+(state is in memory), set `GEMINI_API_KEY` as a secret, and turn auto-deploy off after the final deploy.
+
+## Tech stack
+Python 3.10+, FastAPI, Uvicorn (single worker, asyncio), httpx; Caddy for HTTPS; systemd.
+
+## AI tools used
+- **Claude (Anthropic)** — AI coding assistant used while writing this code (allowed by rule 4.1).
+- **Google Gemini API** (`gemini-2.5-flash`) — runtime fallback that translates a rule text the
+  deterministic parser is not confident about.
+
+## Credits
+FastAPI, Uvicorn, httpx (open source). Problem: Night Watch, Dept. of CSE, RUET.
