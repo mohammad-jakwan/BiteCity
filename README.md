@@ -7,6 +7,35 @@ A real-time fraud rule engine for the Byte City Bank night. One HTTP service wit
 | GET    | `/health` | `{"status":"ok"}` |
 | POST   | `/decide` | one event in, one decision out (Problem Statement §7–§8) |
 
+## Try it
+
+Live base URL: **https://night-watch-r1w9.onrender.com**
+
+```bash
+curl https://night-watch-r1w9.onrender.com/health
+# {"status":"ok"}
+```
+
+A night starts with `SESSION_START` (seq 1, carrying the accounts and the English ruleset); every later event
+of that night uses the same `session_id` and the next `seq`. Use your own `session_id` so your test night
+doesn't mix with anyone else's.
+
+```bash
+URL=https://night-watch-r1w9.onrender.com/decide
+
+# 1) start a night with one account and one rule written in English
+curl -s -X POST $URL -H 'Content-Type: application/json' -d '{"session_id":"demo-1","seq":1,"type":"SESSION_START","ts":"2026-12-10T22:30:00+06:00","received_at":"2026-12-10T22:30:00+06:00","config":{"night_start":"2026-12-10T22:30:00+06:00","night_end":"2026-12-11T04:00:00+06:00","hold_capacity_per_hour":5,"gap_timeout_ms":1500,"accounts":[{"account_id":"A-1","customer_id":"C-1","balance":80000}],"rules":{"version":"R-1","default":{"decision":"APPROVE","reason":"NONE"},"rules":[{"id":"R1","priority":10,"enabled":true,"text":"If the amount is 50000 Taka or more, hold it for the analysts as mule activity, and keep checking the rest."}]}}}'
+# {"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}
+
+# 2) a 60000 Taka transfer: the rule holds it and reserves the money
+curl -s -X POST $URL -H 'Content-Type: application/json' -d '{"session_id":"demo-1","seq":2,"type":"TRANSFER","ts":"2026-12-10T22:40:00+06:00","received_at":"2026-12-10T22:40:01+06:00","customer":{"id":"C-1","segment":"SALARIED","age_band":"26-35","account_age_days":900,"last_active_days":1,"avg_monthly_out":30000,"home_geo":"Dhaka"},"account_id":"A-1","amount":60000,"rail":"NPSB","device_id":"D-1","geo":"Dhaka","counterparty":{"account_id":"X-9","bank":"Eastern Bank","name":"Rakib","first_seen":null}}'
+# {"decision":"HOLD","reason_codes":["MULE_ACTIVITY"],"matched_rules":["R1"],"actions":[],"balance_after":20000,...}
+```
+
+On Windows PowerShell, put each JSON body in a variable and send it with
+`Invoke-RestMethod -Method Post -Uri $URL -ContentType "application/json" -Body $body`.
+To replay the whole practice night: `python tests/replay.py https://night-watch-r1w9.onrender.com tests/Night_Watch_Night_0.json`.
+
 ## How it works
 
 ```
