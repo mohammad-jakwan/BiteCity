@@ -74,11 +74,14 @@ Design decisions
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
-python tests/replay.py http://localhost:8000 Night_Watch_Night_0.json
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1      # terminal 1: the server
+python tests/replay.py http://localhost:8000 tests/Night_Watch_Night_0.json   # terminal 2
 ```
 
 ## Tests
+
+The parser tests run on their own. The server tests take a **base URL**: use `http://localhost:8000`
+for a local run, or the live service `https://night-watch-r1w9.onrender.com`.
 
 ```bash
 python tests/test_parser.py                      # 61 paraphrases of the desk's rules
@@ -86,27 +89,35 @@ python tests/test_parser_batch2.py               # 39 harder paraphrases
 python tests/test_parser_batch3.py               # 22 more (outcome-first, nesting, not)
 python tests/test_parser_batch4.py               # 92: every keyword, desk-style
 python tests/test_parser_batch5.py               # 39: table wording, group headers, edge forms
-python tests/test_parser_blind.py                # 120 written blind from the spec by an independent tester
-python tests/replay.py   http://localhost:8000 tests/Night_Watch_Night_0.json
-python tests/test_engine.py http://localhost:8000   # validation, ordering, ledger, features
-python tests/load_test.py   http://localhost:8000   # 6 nights at once, 30-request rushes + duplicates
+python tests/test_parser_blind.py                # 120 written blind from the spec by a separate AI checker
+
+BASE=https://night-watch-r1w9.onrender.com       # or http://localhost:8000
+python tests/replay.py      $BASE tests/Night_Watch_Night_0.json   # practice night: 7/7
+python tests/test_engine.py $BASE   # validation, ordering, ledger, features
+python tests/load_test.py   $BASE   # 6 nights at once, 30-request rushes + duplicates
 ```
 
-## Deploy (Ubuntu VM)
+## Deploy
 
+### How the live service runs (Render)
+The live API at https://night-watch-r1w9.onrender.com is a Render **web service** built from this repo's
+`Dockerfile`: one instance, one worker (state is in memory), region Singapore, health check path
+`/health`, environment variables `GEMINI_API_KEY` (secret) and `GEMINI_MODEL`. A cron-job.org job calls
+`/health` every 5 minutes so the instance stays awake. Auto-deploy is turned off after the final deploy,
+so the service stays unchanged during evaluation.
+
+### Alternative: any Ubuntu VM
 ```bash
 git clone <this repo> night-watch && cd night-watch
 sudo bash deploy/setup.sh          # installs the service (systemd) + Caddy HTTPS
 echo 'GEMINI_API_KEY=your-key' | sudo tee .env && sudo systemctl restart nightwatch   # optional fallback
 ```
-The script prints the public base URL (`https://<ip>.sslip.io`).
-
-### Other hosts (Railway / Render / Koyeb / Fly)
-Use the `Dockerfile` (or `Procfile`). Keep **one instance, no autoscaling, no sleeping**
-(state is in memory), set `GEMINI_API_KEY` as a secret, and turn auto-deploy off after the final deploy.
+The script prints the public base URL (`https://<ip>.sslip.io`). On other hosts (Railway, Koyeb, Fly) use
+the `Dockerfile` or `Procfile`, and keep one instance with no autoscaling and no sleeping.
 
 ## Tech stack
-Python 3.10+, FastAPI, Uvicorn (single worker, asyncio), httpx; Caddy for HTTPS; systemd.
+Python 3.12, FastAPI, Uvicorn (single worker, asyncio), httpx; Docker; hosted on Render (HTTPS by Render);
+Google Gemini API as the rule-translation fallback. Optional VM path: Caddy (HTTPS) and systemd.
 
 ## AI tools used
 - **Claude (Anthropic)** — AI coding assistant used while writing this code (allowed by rule 4.1).
