@@ -34,12 +34,11 @@ Design decisions
   concurrent requests for the same account can never overspend.
 - **Always ACK rulesets.** A 422 is never the expected answer, so the service always ACKs
   `SESSION_START` / `RULES_UPDATE` and uses its best translation.
-- **Multiple matching rules (our design choice; the organizers confirmed this is left to each team).**
-  Rules run by priority (ties by id) until a matching stop rule. If several matched rules disagree, the
-  **most severe decision wins: DECLINE > HOLD > APPROVE**. A fraud decline can never be watered down by a
-  later approve, and the freeze rule ("the final decision is DECLINE and any matched DECLINE rule has
-  freeze") reads naturally this way. `reason_codes` lists the matched rules' reasons in evaluation order,
-  each once, with NONE only when there is nothing else to report (`rules.py: run_rules`).
+- **Multiple matching rules (per the organizers' clarification).** Rules run by priority (ties by id)
+  until a matching stop rule. The strictest matched decision wins: **DECLINE > HOLD > APPROVE**.
+  `reason_codes` come only from the matched rules whose decision is that winning decision, in
+  evaluation order, each once, with NONE only when there is nothing else to report (`rules.py: run_rules`).
+- **Duplicates** are compared on everything except `received_at`, which the network may change.
 
 ## Run locally
 

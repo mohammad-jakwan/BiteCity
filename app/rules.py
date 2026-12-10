@@ -129,12 +129,14 @@ def run_rules(compiled_ruleset, get):
         d = compiled_ruleset.get("default") or {}
         return d.get("decision", "APPROVE"), [d.get("reason", "NONE")], [], False
 
-    # Design choice (the organizers left this to each team): the most severe matched decision
-    # wins, DECLINE > HOLD > APPROVE. Reasons of all matched rules in evaluation order,
-    # each once, NONE dropped unless it is the only one.
+    # Organizers' clarification (10 Dec): the strictest matched decision wins, DECLINE > HOLD > APPROVE,
+    # and reason_codes come only from the matched rules whose decision IS that winning decision
+    # (in evaluation order, each once; NONE only when there is nothing else to report).
     decision = max((r["then"]["decision"] for r in matched), key=lambda d: SEVERITY[d])
     reasons = []
     for r in matched:
+        if r["then"]["decision"] != decision:
+            continue
         rc = r["then"].get("reason", "NONE")
         if rc != "NONE" and rc not in reasons:
             reasons.append(rc)

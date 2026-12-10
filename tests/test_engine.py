@@ -167,7 +167,7 @@ async def main():
         check("LEGIT captured, repeat ignored", b["balance_after"], 99900 - 30000 - 1)
         st, b = await n.send(transfer(n, 9, 60000))            # DECLINE + freeze (severity)
         check("decline+freeze", (b["decision"], b["reason_codes"], b["matched_rules"], b["actions"]),
-              ("DECLINE", ["MULE_ACTIVITY", "ACCOUNT_TAKEOVER"], ["H", "D"], [{"type": "FREEZE", "account_id": "A-1"}]))
+              ("DECLINE", ["ACCOUNT_TAKEOVER"], ["H", "D"], [{"type": "FREEZE", "account_id": "A-1"}]))
         st, b = await n.send(transfer(n, 10, 5))
         check("frozen", (b["decision"], b["reason_codes"], b["matched_rules"], b["actions"]),
               ("DECLINE", ["ACCOUNT_FROZEN"], [], []))
