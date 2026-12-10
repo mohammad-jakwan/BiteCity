@@ -114,4 +114,10 @@ Python 3.10+, FastAPI, Uvicorn (single worker, asyncio), httpx; Caddy for HTTPS;
   deterministic parser is not confident about.
 
 ## Credits
-FastAPI, Uvicorn, httpx (open source). Problem: Night Watch, Dept. of CSE, RUET.
+- **Open-source libraries:** [FastAPI](https://fastapi.tiangolo.com), [Uvicorn](https://www.uvicorn.org) and [httpx](https://www.python-httpx.org) (Python); the official Docker image `python:3.12-slim`; [Caddy](https://caddyserver.com) (only in the optional VM script `deploy/setup.sh`).
+- **APIs:** Google Gemini API, used at runtime only as the fallback rule translator (see "AI tools used").
+- **Services:** [Render](https://render.com) (hosting), [cron-job.org](https://cron-job.org) (keep-alive ping on `/health`), GitHub.
+- **AI coding assistant:** Claude (Anthropic), listed under "AI tools used".
+- **Problem:** Night Watch, Byte City AI Hackathon, Department of CSE, RUET. `tests/Night_Watch_Night_0.json` is the organizers' practice night, used only for testing.
+
+All code in this repository was written during the round on 10 December 2026.
