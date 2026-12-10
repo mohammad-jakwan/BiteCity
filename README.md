@@ -110,7 +110,8 @@ Python 3.10+, FastAPI, Uvicorn (single worker, asyncio), httpx; Caddy for HTTPS;
 
 ## AI tools used
 - **Claude (Anthropic)** — AI coding assistant used while writing this code (allowed by rule 4.1).
-- **Google Gemini API** (`gemini-2.5-flash`) — runtime fallback that translates a rule text the
+- **Google Gemini API** (`gemini-4-hydrogen`, set by `GEMINI_MODEL`; if busy or unavailable it tries
+  `gemini-flash-latest`, then `gemini-2.5-flash`): runtime fallback that translates a rule text the
   deterministic parser is not confident about.
 
 ## Credits
