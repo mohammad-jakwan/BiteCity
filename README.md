@@ -53,6 +53,8 @@ python tests/replay.py http://localhost:8000 Night_Watch_Night_0.json
 python tests/test_parser.py                      # 61 paraphrases of the desk's rules
 python tests/test_parser_batch2.py               # 39 harder paraphrases
 python tests/test_parser_batch3.py               # 22 more (outcome-first, nesting, not)
+python tests/test_parser_batch4.py               # 92: every keyword, desk-style
+python tests/test_parser_batch5.py               # 39: table wording, group headers, edge forms
 python tests/replay.py   http://localhost:8000 tests/Night_Watch_Night_0.json
 python tests/test_engine.py http://localhost:8000   # validation, ordering, ledger, features
 python tests/load_test.py   http://localhost:8000   # 6 nights at once, 30-request rushes + duplicates

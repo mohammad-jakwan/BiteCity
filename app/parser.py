@@ -203,7 +203,10 @@ TYPE_LIST_RE = re.compile(TYPE_NOUN + r"(?:(?:\s*,\s*(?:or\s+|and\s+)?|\s+or\s+|
 ENUM_ITEM = (r"(?i:expat\s+famil(?:y|ies)|elderly(?:\s+customers?)?|students?|salaried(?:\s+customers?)?|"
              r"business(?:\s+customers?)?|general(?:\s+customers?)?|online|in\s+person|(?:a\s+)?point\s+of\s+sale|"
              r"fraud|legit)(?![a-z])")
-ITEM = r"(?:" + ENUM_ITEM + r"|QQ\d+QQ|(?i:the\s+number)\s+-?\d+|(?i:the\s+string)\s+QQ\d+QQ|\d+-\d+|\d+\+|-?\d+(?!\d)|(?i:true|false|null)\b|[A-Z][A-Z0-9_]*(?![a-z]))"
+TYPE_ITEM = (r"(?i:(?:an?\s+)?(?:mfs\s+cash-?\s?outs?|cash-?\s?outs?|transfers?|card\s+payments?|bill\s+payments?|"
+             r"log-?\s?ins?|sim\s+swaps?|device\s+changes?|password\s+resets?|beneficiary\s+adds?|salary\s+credits?|"
+             r"incoming\s+remittances?|analyst\s+verdicts?))(?![a-z])")
+ITEM = r"(?:" + ENUM_ITEM + r"|" + TYPE_ITEM + r"|QQ\d+QQ|(?i:the\s+number)\s+-?\d+|(?i:the\s+string)\s+QQ\d+QQ|\d+-\d+|\d+\+|-?\d+(?!\d)|(?i:true|false|null)\b|(?!(?:LL|QQ|PP|TT)\d+(?:LL|QQ|PP|TT))[A-Z][A-Z0-9_]*(?![a-z]))"
 LIST_RE = re.compile(
     r"(?i:\b(is\s+one\s+of|is\s+any\s+of|is\s+none\s+of|is\s+not\s+one\s+of|contains\s+any\s+of)"
     r"(?:\s+(?:these|the\s+following)(?:\s+[a-z]+)?)?\s*,?\s*(?:ignoring\s+case)?\s*:?)\s*"
@@ -236,6 +239,9 @@ def _item_value(tok, ctx):
     if tok.lower() == "null":
         return None
     w = re.sub(r"\s+", " ", tok.lower())
+    tw = _type_word(tok) if re.search(r"[a-z]", tok) else None
+    if tw:
+        return tw
     for rx, val in PLAIN_ENUM:
         if re.fullmatch(rx, w):
             return val
@@ -257,6 +263,8 @@ def _split_items(s):
 
 def _protect(cond, ctx):
     t = cond
+    # noun phrases with a built-in "or" (one fact, not two conditions)
+    t = re.sub(r"\b(city|district|town|place)\s+or\s+(city|district|town|place)\b", r"\1/\2", t, flags=re.I)
     t = re.sub(r"\(?\s*both\s+ends\s+(?:of\s+the\s+window\s+)?(?:are\s+)?included\s*\)?", " ", t, flags=re.I)
     t = re.sub(r",?\s*\b(?:and\s+)?on\s+top\s+of\s+(?:both\s+of\s+)?(?:those|that|these|this|them)(?:\s+(?:two|three|conditions))?\s*,?", " , and ", t, flags=re.I)
     t = re.sub(r",\s*(including this one|this one included|counting this one|not counting this one|excluding this one|this one excluded|including the current one|not including this one)\s*,?",
@@ -267,8 +275,6 @@ def _protect(cond, ctx):
         ctx.lists.append([])
         op = "contains any of" if word.startswith("contains") else ("is none of" if "none" in word else "is one of")
         return f" {op} LL{len(ctx.lists) - 1}LL "
-    t = EMPTY_LIST_RE.sub(emp, t)
-
     def lst(m):
         ctx.lists.append([_item_value(x, ctx) for x in _split_items(m.group(2))])
         word = m.group(1).lower()
@@ -280,6 +286,7 @@ def _protect(cond, ctx):
             op = "is one of"
         return f" {op} LL{len(ctx.lists) - 1}LL "
     t = LIST_RE.sub(lst, t)
+    t = EMPTY_LIST_RE.sub(emp, t)
 
     def tl(m):
         ctx.tlists.append(m.group(0))
@@ -301,19 +308,20 @@ def _protect(cond, ctx):
 
 
 # --------------------------------------------------------------------------- structure
+TRUE_TAIL = r"(?:\s+(?:are|is)\s+(?:all\s+|both\s+)?(?:true|met|the\s+case)|\s+(?:all\s+|both\s+)?(?:hold|apply|come\s+together))?"
 GROUP_ALL = re.compile(
-    r"^(?:all\s+(?:of\s+)?(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:hold|are\s+true|apply|come\s+together|are\s+met))?|"
-    r"each\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?|"
-    r"every\s+one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?|"
-    r"all\s+(?:two|three|four|five|six|\d+)\s+of\s+(?:these|the\s+following)(?:\s+(?:things|conditions))?)\s*:", re.I)
+    r"^(?:all\s+(?:of\s+)?(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?" + TRUE_TAIL + r"|"
+    r"each\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?" + TRUE_TAIL + r"|"
+    r"every\s+one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?" + TRUE_TAIL + r"|"
+    r"all\s+(?:two|three|four|five|six|\d+)\s+of\s+(?:these|the\s+following)(?:\s+(?:things|conditions))?" + TRUE_TAIL + r")\s*:", re.I)
 GROUP_ANY = re.compile(
     r"^(?:any\s+one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?|"
     r"any\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?|"
     r"at\s+least\s+one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?|"
     r"one\s+or\s+more\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?)\s*:", re.I)
 GROUP_SPOKEN = re.compile(
-    r"^(?:the\s+following\s+)?(?:two|three|four|five|six|seven|eight|\d+)\s+(?:things|conditions)"
-    r"(?:\s+(?:come\s+together|all\s+hold|are\s+all\s+true|hold|are\s+true|apply|are\s+met|all\s+apply))?\s*:", re.I)
+    r"^(?:(?:these|the\s+following|the)\s+)?(?:two|three|four|five|six|seven|eight|\d+)\s+(?:things|conditions|checks)"
+    + TRUE_TAIL + r"\s*:", re.I)
 NOT_RE = re.compile(r"^(?:it\s+is\s+|it's\s+|is\s+)?not\s+(?:the\s+case|true|so)\s+that\b", re.I)
 
 
@@ -630,8 +638,10 @@ def _leaf(s, exp, low, ctx):
                     break
                 return {"fact": "event.customer.age_band", "op": "neq" if negate else "eq", "value": band}
 
-    # --- is missing or null
-    if "ismissingornull" in low or re.search(r"\bis\s+(?:missing|null|absent)\b", low):
+    # --- is missing or null (unless a comparison follows: then it is a filter inside the subject)
+    miss_at = s.find("ISMISSINGORNULL")
+    later_cmp = miss_at >= 0 and any(c[0] > miss_at for c in _find_comparators(s))
+    if not later_cmp and ("ismissingornull" in low or re.search(r"\bis\s+(?:missing|null|absent)\b", low)):
         subj = re.sub(r"ISMISSINGORNULL|\bis\s+(?:missing|null|absent)\b.*$", "", exp, flags=re.I)
         return {"fact": _fact(subj, exp, low, ctx), "op": "is_missing", "value": None}
 
@@ -667,7 +677,7 @@ def _leaf(s, exp, low, ctx):
         a, b, op, n, unit = chosen
         subj = (s[:a] + " " + s[b:]).strip()
         subj_exp = _expand(subj, ctx)
-        hint = {"ago": "ago" in unit, "days": "day" in unit, "times": "time" in unit}
+        hint = {"ago": "ago" in unit, "days": "day" in unit, "times": "time" in unit, "bare": unit.strip() == ""}
         fact = _fact(subj_exp, exp, low, ctx, hint)
         return {"fact": fact, "op": op, "value": n}
 
@@ -847,6 +857,10 @@ def _types(low):
     return ts
 
 
+FAILED_RE = (r"fail|unsuccess|wrong\s+password|success\s+(?:equals|is|was|=)\s+false|did\s+not\s+(?:succeed|work)|"
+             r"didn't\s+(?:succeed|work)|not\s+successful|could\s+not\s+log\s+in|couldn't\s+log\s+in")
+
+
 def _since_word(low, hint):
     return (hint and hint.get("ago")) or bool(re.search(
         r"minutes?\s+(?:since|ago|have\s+passed|passed|had\s+passed|elapsed)|how\s+(?:many\s+minutes|long)\s+(?:ago|since)|"
@@ -881,21 +895,25 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
     inc = _inc(s_all)
     since = _since_word(s_all, hint)
 
-    # minutes since ...
-    if since or re.search(r"\blatest\b|\blast\b|\bmost\s+recent\b", s_all):
-        if re.search(r"\bsim\b", s_all) and since:
+    # minutes since ... ("latest X is missing or null" also names the minutes-since fact)
+    latest_word = bool(re.search(r"\blatest\b|\blast\b|\bmost\s+recent\b", s_all))
+    other_latest = bool(re.search(r"\bmemo\b|\bnote\b|method|new\s+device|device\s+(?:after|from)|\bamount|largest|biggest|"
+                                  r"highest|\bsum\b|\btotal\b|number\s+of|how\s+many|\bdays?\b", s_all))
+    since = since or (latest_word and not other_latest and win is None)
+    if since:
+        if re.search(r"\bsim\b", s_all):
             return "f.mins_since_sim_swap"
-        if re.search(r"device\s+change|changed\s+(?:their\s+|the\s+|a\s+)?device|moved\s+(?:the|their)\s+account|switched\s+device", s_all) and since and not re.search(r"\bnew\s+device\s+(?:id|of)\b", s_all):
+        if re.search(r"device\s+change|changed\s+(?:their\s+|the\s+|a\s+)?device|moved\s+(?:the|their)\s+account|switched\s+device", s_all) and not re.search(r"\bnew\s+device\s+(?:id|of)\b", s_all):
             return "f.mins_since_device_change"
-        if re.search(r"password|reset", s_all) and since:
+        if re.search(r"password|reset", s_all):
             return "f.mins_since_reset"
-        if re.search(r"beneficiar", s_all) and since:
+        if re.search(r"beneficiar", s_all):
             return "counterparty.mins_since_beneficiary_add"
-        if "LOGIN" in types and since:
-            if re.search(r"fail|unsuccess|wrong", s_all):
+        if "LOGIN" in types:
+            if re.search(FAILED_RE, s_all):
                 return "f.mins_since_fail"
             return "f.mins_since_login"
-        if (types & {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}) and since and not win:
+        if (types & {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}) and not win:
             if types == {"TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY"}:
                 return "f.mins_since_out"
             return "undefined.mins_since_" + "_".join(sorted(types)).lower()
@@ -915,8 +933,9 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
         return "undefined.last_memo_" + "_".join(sorted(types)).lower()
     if re.search(r"method", s_all) and re.search(r"reset", s_all) and re.search(r"latest|last|previous|most\s+recent|earlier", s_all):
         return "f.last_reset_method"
-    if re.search(r"new\s+device", s_all) and re.search(r"latest|last|previous|most\s+recent|earlier", s_all) and \
-            re.search(r"device\s+change|changed|moved", s_all):
+    if (re.search(r"new\s+device", s_all) and re.search(r"latest|last|previous|most\s+recent|earlier", s_all) and
+            re.search(r"device\s+change|changed|moved", s_all)) or \
+            re.search(r"new\s+device\s+(?:from|of|in|after|set\s+by)\s+(?:that|the|this|their|its)\s+(?:latest\s+|last\s+|most\s+recent\s+)?(?:device\s+)?change", s_all):
         return "f.new_device"
 
     agg = None
@@ -930,11 +949,11 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
     elif re.search(r"\bnumber\s+of\b|\bhow\s+many\b|\bcount\b|\btimes\b|\bmade\b.*\b(?:payments?|transfers?|cash-?outs?|logins?)\b|"
                    r"\bsent\b|\bfailed\b|\bpayments?\b|\btransfers\b|\bcash-?outs\b|\blogins\b", s_all) and win:
         agg = "count"
-    if hint.get("times") and win:
+    if (hint.get("times") or hint.get("bare")) and win and types:
         agg = agg or "count"
 
     if agg and win is not None:
-        failed = bool(re.search(r"fail|unsuccess|wrong\s+password", s_all))
+        failed = bool(re.search(FAILED_RE, s_all))
         if "LOGIN" in types or re.search(r"failed\s+to\s+log|log\s+in", s_all):
             types = types | {"LOGIN"}
         name = _match_feature(agg, types, key, win, inc, s_all, failed)
@@ -942,7 +961,7 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
             return name
 
     # ---------- built-ins
-    if re.search(r"percent|per\s+cent|%|percentage", s_all) and re.search(r"month", s_all):
+    if re.search(r"percent|per\s+cent|%|percentage|divided\s+by|times\s+100|multiplied\s+by\s+100|\bratio\b", s_all) and re.search(r"month", s_all):
         return "txn.amount_pct_of_monthly_avg"
     if re.search(r"could\s+still\s+spend|available\s+balance|\bbalance\b|left\s+to\s+spend|can\s+still\s+spend", s_all):
         return "account.balance"
@@ -956,7 +975,8 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
         return "event.customer.avg_monthly_out"
     if re.search(r"\bamount\b|\bsum\s+of\s+money\b|\bvalue\s+of\s+(?:the|this)\b|how\s+much", s_all):
         return "event.amount"
-    if re.search(r"account\s+(?:was\s+)?opened|account\s+age|age\s+of\s+the\s+account|account\s+is\s+\w*\s*days?\s+old|days\s+old", s_all):
+    if re.search(r"account\s+(?:was\s+)?opened|account\s+age|age\s+of\s+the\s+account|account\s+is\s+\w*\s*days?\s+old|days\s+old", s_all) or \
+            (re.search(r"\baccount\b", s_all) and re.search(r"\bold\b", s_all) and (hint.get("days") or "day" in s_all)):
         return "event.customer.account_age_days"
     if re.search(r"last\s+active|inactive|dormant|since\s+(?:the\s+customer|they)\s+(?:was|were)\s+(?:last\s+)?active|days\s+since\s+(?:the\s+)?(?:customer'?s?\s+)?last\s+activity|last\s+activity", s_all):
         return "event.customer.last_active_days"
@@ -988,7 +1008,8 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
         return "event.new_device_id"
     if re.search(r"reset\s+method|method|how\s+the\s+password\s+was\s+reset", s_all):
         return "event.method"
-    if re.search(r"beneficiar", s_all):
+    if re.search(r"beneficiar|saved\s+(?:as\s+(?:a|the)\s+)?payee|payee\s+(?:that\s+was\s+|who\s+was\s+)?(?:just\s+)?saved|"
+                 r"account\s+(?:being\s+)?saved", s_all):
         if re.search(r"bank", s_all):
             return "event.beneficiary.bank"
         if re.search(r"name", s_all):
@@ -1063,7 +1084,8 @@ def _match_feature(agg, types, key, win, inc, s_all, failed):
             filt = "big10000"
         elif re.search(r"\b100\b", s_all) and "card" in s_all:
             filt = "small100"
-        elif agg == "sum" and re.search(r"never\s+paid|new\s+payees?|first\s+time|not\s+paid\s+before|first_seen", s_all):
+        elif agg == "sum" and re.search(r"never\s+paid|new\s+payees?|first\s+time|not\s+paid\s+before|first_seen|"
+                                        r"first[-\s]?seen.*(?:missing|null)", s_all):
             filt = "new_payee"
         names = pick(lambda sp: sp["window"] == win and sp["filt"] == filt and
                      (not t or set(sp["types"]) == t))
