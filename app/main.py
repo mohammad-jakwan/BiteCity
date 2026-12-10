@@ -24,8 +24,12 @@ SESSION_TTL_S = 6 * 3600   # forget a night 6 hours after its last event
 
 
 def _resp(status, body):
-    return Response(content=json.dumps(body, ensure_ascii=False, separators=(",", ":")),
+    return Response(content=json.dumps(body, ensure_ascii=True, separators=(",", ":")),
                     status_code=status, media_type="application/json")
+
+
+def _no_constants(name):
+    raise ValueError(f"non-standard JSON constant {name}")   # NaN / Infinity are not JSON
 
 
 def _err(status, code):
@@ -46,7 +50,7 @@ async def root():
 async def decide(request: Request):
     raw = await request.body()
     try:
-        ev = json.loads(raw)
+        ev = json.loads(raw, parse_constant=_no_constants)
     except Exception:
         return _err(400, "MALFORMED_JSON")
     if not isinstance(ev, dict):
@@ -63,10 +67,17 @@ async def decide(request: Request):
     if s is None:
         return _err(400, "UNKNOWN_SESSION")
     if etype in MONEY:
-        if ev["account_id"] not in s.accounts:
+        acct = s.accounts.get(ev["account_id"])
+        if acct is None:
             return _err(400, "UNKNOWN_ACCOUNT")
-        if etype == "TRANSFER" and ev["rail"] == "INTERNAL" and ev["counterparty"]["account_id"] not in s.accounts:
-            return _err(400, "UNKNOWN_ACCOUNT")
+        if etype == "TRANSFER" and ev["rail"] == "INTERNAL":
+            cp = ev["counterparty"]["account_id"]
+            if cp not in s.accounts:
+                return _err(400, "UNKNOWN_ACCOUNT")
+            if cp == ev["account_id"]:                  # INTERNAL pays "another A- account"
+                return _err(400, "INVALID_FIELD")
+        if acct.get("customer_id") != ev["customer"]["id"]:   # always the account of the event's customer
+            return _err(400, "INVALID_FIELD")
     status, body = await s.submit(ev)
     return _resp(status, body)
 

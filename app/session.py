@@ -23,12 +23,13 @@ def _j(v):
 
 
 class Pending:
-    __slots__ = ("canon", "ev", "future")
+    __slots__ = ("canon", "ev", "future", "arrived")
 
     def __init__(self, canon, ev, future):
         self.canon = canon
         self.ev = ev
         self.future = future
+        self.arrived = asyncio.get_running_loop().time()
 
 
 class Session:
@@ -102,15 +103,20 @@ class Session:
                 return  # already waiting for this seq
             if self.gap_task is not None and not self.gap_task.done():
                 self.gap_task.cancel()
+            # The gap is known since the oldest waiting event arrived: a second gap in the
+            # same wave is given up right away instead of after another full timeout.
+            loop = asyncio.get_running_loop()
+            oldest = min(p.arrived for p in self.pending.values())
+            delay = max(0.0, self.gap_s - (loop.time() - oldest))
             self.gap_for = self.next_seq
-            self.gap_task = asyncio.ensure_future(self._gap_timer(self.next_seq))
+            self.gap_task = asyncio.ensure_future(self._gap_timer(self.next_seq, delay))
         elif self.gap_task is not None and not self.gap_task.done():
             self.gap_task.cancel()
             self.gap_task = None
 
-    async def _gap_timer(self, waiting_for):
+    async def _gap_timer(self, waiting_for, delay):
         try:
-            await asyncio.sleep(self.gap_s)
+            await asyncio.sleep(delay)
         except asyncio.CancelledError:
             return
         async with self.lock:

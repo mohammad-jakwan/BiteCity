@@ -223,6 +223,37 @@ async def main():
         check("first_seen_days", f.get("counterparty.first_seen_days"), 9)
         check("out_count_10m two", f.get("f.out_count_10m"), 1)
 
+
+        # ---------------- review fixes
+        n = Night(c, [R("M", {"fact": "f.last_memo", "op": "is_missing"}, "APPROVE")])
+        await n.start()
+        e = transfer(n, 1, 10, memo="x")
+        raw = json.dumps(e).replace('"memo": "x"', '"memo": "\\ud800bad"')
+        st, b = await n.send(None, raw=raw)
+        check("lone surrogate memo accepted", st, 200)
+        st, b = await n.send(transfer(n, 2, 10))
+        check("later response echoing it is still 200", (st, b.get("facts", {}).get("f.last_memo") is not None), (200, True))
+        st, b = await n.send(None, raw='{"session_id": "x", "seq": NaN}')
+        check("NaN is malformed", (st, b), (400, {"error": "MALFORMED_JSON"}))
+        e = transfer(n, 3, 10, seq=99); e["type"] = 5
+        check("non-string type", await n.send(e), (400, {"error": "UNKNOWN_TYPE"}))
+        e = transfer(n, 3, 10, seq=99, cust=CUST2)
+        check("account of another customer", await n.send(e), (400, {"error": "INVALID_FIELD"}))
+        e = transfer(n, 3, 10, seq=99, rail="INTERNAL", cp="A-1")
+        check("internal to own account", await n.send(e), (400, {"error": "INVALID_FIELD"}))
+
+        # two gaps in one wave resolve in about one gap timeout, not two
+        n = Night(c, [])
+        await n.start()
+        e3 = transfer(n, 3, 100, seq=3)
+        e5 = transfer(n, 5, 100, seq=5)
+        import time as _t
+        t0 = _t.time()
+        r3, r5 = await asyncio.gather(n.send(e3), n.send(e5))
+        took = _t.time() - t0
+        check("two gaps given up together", (r3[0], r5[0], took < 2.4), (200, 200, True))
+        check("late copies are stale", [(await n.send(transfer(n, 2, 100, seq=2)))[0], (await n.send(transfer(n, 4, 100, seq=4)))[0]], [409, 409])
+
     print()
     print("ALL OK" if not FAILS else f"{len(FAILS)} FAILED: {FAILS}")
 

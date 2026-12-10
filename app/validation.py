@@ -233,7 +233,7 @@ def validate(ev):
             raise Bad("INVALID_FIELD")
         t = ev["type"]
         if not is_str(t):
-            raise Bad("INVALID_FIELD")
+            raise Bad("UNKNOWN_TYPE")
         if t not in EVENT_TYPES:
             raise Bad("UNKNOWN_TYPE")
         _ts(ev, "ts")
