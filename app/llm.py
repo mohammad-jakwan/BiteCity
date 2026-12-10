@@ -5,6 +5,7 @@ Configure with environment variables:
   GEMINI_MODEL     e.g. gemini-4-hydrogen (default gemini-2.5-flash, falls back to gemini-flash-latest)
   LLM_TIMEOUT_S    default 12
 """
+import asyncio
 import json
 import logging
 import os
@@ -95,47 +96,64 @@ def validate_rule(obj):
             "stop": bool(obj.get("stop"))}
 
 
+async def _call(client, model, key, prompt):
+    """One generateContent call. Returns (status, text)."""
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+    }
+    if "2.5" in model:
+        body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 1024}
+    else:
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "low"}
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    resp = await client.post(url, params={"key": key}, json=body)
+    if resp.status_code == 400 and "thinking" in resp.text.lower():
+        body["generationConfig"].pop("thinkingConfig", None)     # model has no such knob
+        resp = await client.post(url, params={"key": key}, json=body)
+    if resp.status_code != 200:
+        return resp.status_code, resp.text
+    parts = resp.json()["candidates"][0]["content"]["parts"]
+    return 200, "".join(p.get("text", "") for p in parts)
+
+
 async def translate(text):
-    """Returns a compiled rule dict or None."""
+    """Returns a compiled rule dict or None. Busy/missing models fall through to the next one."""
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         return None
     first = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-    models = [first] + [m for m in ("gemini-flash-latest",) if m != first]
+    models = []
+    for m in (first, "gemini-flash-latest", "gemini-2.5-flash"):
+        if m not in models:
+            models.append(m)
     timeout = float(os.environ.get("LLM_TIMEOUT_S", "12"))
     prompt = PROMPT.format(lang=LANG, table=TABLE, text=text)
-    try:
+
+    async def run():
         async with httpx.AsyncClient(timeout=timeout) as client:
             for model in models:
-                body = {
-                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
-                }
-                if "2.5" in model:
-                    body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 1024}
-                else:
-                    body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "low"}
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                resp = await client.post(url, params={"key": key}, json=body)
-                if resp.status_code == 400 and "thinking" in resp.text.lower():
-                    body["generationConfig"].pop("thinkingConfig", None)   # model has no such knob
-                    resp = await client.post(url, params={"key": key}, json=body)
-                if resp.status_code == 404:          # model retired -> try the newest Flash
-                    log.warning("gemini model %s not found, trying next", model)
-                    continue
-                if resp.status_code != 200:
-                    log.warning("gemini status %s: %s", resp.status_code, resp.text[:300])
-                    return None
-                data = resp.json()
-                parts = data["candidates"][0]["content"]["parts"]
-                out = "".join(p.get("text", "") for p in parts)
-                m = re.search(r"\{.*\}", out, re.S)
-                if not m:
-                    return None
-                rule = validate_rule(json.loads(m.group(0)))
-                if rule is None:
-                    log.warning("gemini returned an invalid rule: %s", out[:300])
-                return rule
+                for attempt in range(2):
+                    try:
+                        status, out = await _call(client, model, key, prompt)
+                    except Exception as e:
+                        log.warning("gemini %s call failed: %r", model, e)
+                        status, out = 0, ""
+                    if status == 200:
+                        m = re.search(r"\{.*\}", out, re.S)
+                        rule = validate_rule(json.loads(m.group(0))) if m else None
+                        if rule is None:
+                            log.warning("gemini %s returned an invalid rule: %s", model, out[:300])
+                        return rule
+                    log.warning("gemini %s status %s: %s", model, status, out[:200])
+                    if status in (429, 500, 502, 503, 504, 0) and attempt == 0:
+                        await asyncio.sleep(1.5)        # busy: one quick retry, then next model
+                        continue
+                    break                                # 404 / other: next model
+        return None
+
+    try:
+        return await asyncio.wait_for(run(), timeout=40)
     except Exception as e:
-        log.warning("gemini call failed: %r", e)
-    return None
+        log.warning("gemini gave up: %r", e)
+        return None
