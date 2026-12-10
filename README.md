@@ -32,9 +32,28 @@ curl -s -X POST $URL -H 'Content-Type: application/json' -d '{"session_id":"demo
 # {"decision":"HOLD","reason_codes":["MULE_ACTIVITY"],"matched_rules":["R1"],"actions":[],"balance_after":20000,...}
 ```
 
-On Windows PowerShell, put each JSON body in a variable and send it with
-`Invoke-RestMethod -Method Post -Uri $URL -ContentType "application/json" -Body $body`.
-To replay the whole practice night: `python tests/replay.py https://night-watch-r1w9.onrender.com tests/Night_Watch_Night_0.json`.
+**Windows PowerShell** (its `curl` is a different command, so use `Invoke-RestMethod`):
+
+```powershell
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$URL = "https://night-watch-r1w9.onrender.com/decide"
+$start = '{"session_id":"demo-1","seq":1,"type":"SESSION_START","ts":"2026-12-10T22:30:00+06:00","received_at":"2026-12-10T22:30:00+06:00","config":{"night_start":"2026-12-10T22:30:00+06:00","night_end":"2026-12-11T04:00:00+06:00","hold_capacity_per_hour":5,"gap_timeout_ms":1500,"accounts":[{"account_id":"A-1","customer_id":"C-1","balance":80000}],"rules":{"version":"R-1","default":{"decision":"APPROVE","reason":"NONE"},"rules":[{"id":"R1","priority":10,"enabled":true,"text":"If the amount is 50000 Taka or more, hold it for the analysts as mule activity, and keep checking the rest."}]}}}'
+Invoke-RestMethod -Method Post -Uri $URL -ContentType "application/json" -Body $start
+$tr = '{"session_id":"demo-1","seq":2,"type":"TRANSFER","ts":"2026-12-10T22:40:00+06:00","received_at":"2026-12-10T22:40:01+06:00","customer":{"id":"C-1","segment":"SALARIED","age_band":"26-35","account_age_days":900,"last_active_days":1,"avg_monthly_out":30000,"home_geo":"Dhaka"},"account_id":"A-1","amount":60000,"rail":"NPSB","device_id":"D-1","geo":"Dhaka","counterparty":{"account_id":"X-9","bank":"Eastern Bank","name":"Rakib","first_seen":null}}'
+Invoke-RestMethod -Method Post -Uri $URL -ContentType "application/json" -Body $tr
+```
+
+Re-sending the same event returns the same stored answer. Change `session_id` (for example `demo-yourname`)
+to start a fresh night, or edit a field and keep the id to see `409 PAYLOAD_MISMATCH`.
+
+**Replay the whole practice night** (Mac, Linux or Windows, Python 3.10+ with `pip install httpx`):
+`python tests/replay.py https://night-watch-r1w9.onrender.com tests/Night_Watch_Night_0.json`
+
+**See an English rule turned into an exact rule** (from the repo folder, no install needed):
+
+```bash
+python -c "from app.parser import parse_rule; import json; print(json.dumps(parse_rule('If the amount is 50000 Taka or more, hold it for the analysts as mule activity, and keep checking the rest.')[0], indent=2))"
+```
 
 ## How it works
 
