@@ -12,7 +12,7 @@ parse_rule(text) -> (rule_dict, confident: bool, problems: list[str])
 """
 import re
 
-from .keywords import AGE_BANDS, ENTRY_MODES, FEATURES, RAILS, SEGMENTS, VERDICTS
+from .keywords import AGE_BANDS, ENTRY_MODES, EVENT_FIELD_SET, FEATURES, RAILS, SEGMENTS, VERDICTS
 
 REASON_WORDS = [
     ("account takeover", "ACCOUNT_TAKEOVER"),
@@ -208,7 +208,8 @@ TYPE_ITEM = (r"(?i:(?:an?\s+)?(?:mfs\s+cash-?\s?outs?|cash-?\s?outs?|transfers?|
              r"incoming\s+remittances?|analyst\s+verdicts?))(?![a-z])")
 ITEM = r"(?:" + ENUM_ITEM + r"|" + TYPE_ITEM + r"|QQ\d+QQ|(?i:the\s+number)\s+-?\d+|(?i:the\s+string)\s+QQ\d+QQ|\d+-\d+|\d+\+|-?\d+(?!\d)|(?i:true|false|null)\b|(?!(?:LL|QQ|PP|TT)\d+(?:LL|QQ|PP|TT))[A-Z][A-Z0-9_]*(?![a-z]))"
 LIST_RE = re.compile(
-    r"(?i:\b(is\s+one\s+of|is\s+any\s+of|is\s+none\s+of|is\s+not\s+one\s+of|contains\s+any\s+of)"
+    r"(?i:\b(?:((?:came|comes|is|was)\s+from)\s+(one|none)\s+of|"
+    r"(is\s+one\s+of|is\s+any\s+of|is\s+none\s+of|is\s+not\s+one\s+of|contains\s+any\s+of))"
     r"(?:\s+(?:these|the\s+following)(?:\s+[a-z]+)?)?\s*,?\s*(?:ignoring\s+case)?\s*:?)\s*"
     r"(" + ITEM + r"(?:(?:\s*,\s*(?:(?i:or|and)\s+)?|\s+(?i:or|and)\s+)" + ITEM + r")*)")
 EMPTY_LIST_RE = re.compile(
@@ -276,15 +277,20 @@ def _protect(cond, ctx):
         op = "contains any of" if word.startswith("contains") else ("is none of" if "none" in word else "is one of")
         return f" {op} LL{len(ctx.lists) - 1}LL "
     def lst(m):
-        ctx.lists.append([_item_value(x, ctx) for x in _split_items(m.group(2))])
-        word = m.group(1).lower()
-        if word.startswith("contains"):
-            op = "contains any of"
-        elif "none" in word or "not one" in word:
-            op = "is none of"
+        ctx.lists.append([_item_value(x, ctx) for x in _split_items(m.group(4))])
+        prefix = ""
+        if m.group(1):
+            prefix = m.group(1) + " "
+            op = "is none of" if m.group(2).lower() == "none" else "is one of"
         else:
-            op = "is one of"
-        return f" {op} LL{len(ctx.lists) - 1}LL "
+            word = m.group(3).lower()
+            if word.startswith("contains"):
+                op = "contains any of"
+            elif "none" in word or "not one" in word:
+                op = "is none of"
+            else:
+                op = "is one of"
+        return f" {prefix}{op} LL{len(ctx.lists) - 1}LL "
     t = LIST_RE.sub(lst, t)
     t = EMPTY_LIST_RE.sub(emp, t)
 
@@ -310,12 +316,14 @@ def _protect(cond, ctx):
 # --------------------------------------------------------------------------- structure
 TRUE_TAIL = r"(?:\s+(?:are|is)\s+(?:all\s+|both\s+)?(?:true|met|the\s+case)|\s+(?:all\s+|both\s+)?(?:hold|apply|come\s+together))?"
 GROUP_ALL = re.compile(
-    r"^(?:all\s+(?:of\s+)?(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?" + TRUE_TAIL + r"|"
+    r"^(?:both\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?" + TRUE_TAIL + r"|"
+    r"all\s+(?:of\s+)?(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?" + TRUE_TAIL + r"|"
     r"each\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?" + TRUE_TAIL + r"|"
     r"every\s+one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?" + TRUE_TAIL + r"|"
     r"all\s+(?:two|three|four|five|six|\d+)\s+of\s+(?:these|the\s+following)(?:\s+(?:things|conditions))?" + TRUE_TAIL + r")\s*:", re.I)
 GROUP_ANY = re.compile(
-    r"^(?:any\s+one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?|"
+    r"^(?:either\s+(?:one\s+)?of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?|"
+    r"any\s+one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?|"
     r"any\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?|"
     r"at\s+least\s+one\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?|"
     r"one\s+or\s+more\s+of\s+(?:these|the\s+following)(?:\s+\w+)?(?:\s+(?:things|conditions))?(?:\s+(?:holds?|is\s+true|applies))?)\s*:", re.I)
@@ -371,7 +379,9 @@ def _tokenize(s):
             m = re.match(r"EMPTYANY\b", rest)
             if m:
                 flush(); toks.append(("EMPTY", "any")); i += m.end(); continue
-        if s[i] in ",;":
+        if s[i] == ";":
+            flush(); toks.append(("SEMI",)); i += 1; continue
+        if s[i] == ",":
             flush(); toks.append(("COMMA",)); i += 1; continue
         if s[i] == ":":
             flush(); toks.append(("COLON",)); i += 1; continue
@@ -385,9 +395,23 @@ OP_HINT = re.compile(r"\b(?:is|isn't|was|wasn't|are|were|equals?|has|have|had|ha
                      r"\bat\s+(?:least|most)\b|\b(?:more|less|fewer)\s+than\b|LL\d+LL|\bcontains\b|\bmissing\b", re.I)
 
 
+TYPE_STMT_RE = re.compile(r"^(?:it's|it\s+is|this\s+is|the\s+event\s+is|this\s+event\s+is|the\s+payment\s+is)\s+(not\s+)?(?:an?\s+)?(.+?)$")
+
+
+def _type_statement(low):
+    m = TYPE_STMT_RE.match(low.strip())
+    if m:
+        tw = _type_word(m.group(2))
+        if tw:
+            return {"fact": "event.type", "op": "neq" if m.group(1) else "eq", "value": tw}
+    return None
+
+
 def _is_fragment(txt):
     """A piece of one condition that a comma split off (no subject, or no operator at all)."""
     low = txt.lower().strip()
+    if _type_statement(low):
+        return False
     if re.match(r"^(?:is|isn't|was|wasn't|are|were|equals?)\b", low):
         return True
     if re.match(r"^(?:in|within|during|over|for|from|to|of|by|with|counted|counting|including|not\s+counting|"
@@ -444,8 +468,44 @@ class _P:
             return self.item(stops)
         return self.item(stops | {"COMMA", "AND", "OR"})
 
+    def _semi_ahead(self, stops):
+        """Semicolons split this level only if no group header ("any one of these:") comes first;
+        semicolons after a header's colon belong to that header's list."""
+        if "SEMI" in stops:
+            return False
+        for tok in self.t[self.i:]:
+            if tok[0] == "GROUP":
+                return False
+            if tok[0] == "SEMI":
+                return True
+        return False
+
+    def _semi_list(self, stops):
+        """'a; either b or c; and any one of these: d, e, or f' -> items split on ';'."""
+        inner = stops | {"SEMI"}
+        items = [self.seq(inner)]
+        conns = []
+        while self.kind() == "SEMI":
+            self.eat()
+            c = None
+            while self.kind() in ("COMMA", "AND", "OR"):
+                k = self.eat()[0]
+                if k in ("AND", "OR"):
+                    c = k
+            if self.peek() is None:
+                break
+            conns.append(c)
+            items.append(self.seq(inner))
+        return items, conns
+
     def seq(self, stops):
         """Items joined by commas / and / or until a stop token."""
+        if self._semi_ahead(stops):
+            items, conns = self._semi_list(stops)
+            if len(items) == 1:
+                return items[0]
+            named = [c for c in conns if c]
+            return {"any" if named and all(c == "OR" for c in named) else "all": items}
         items = [self._sub(stops)]
         conns = []
         while self.kind() in ("COMMA", "AND", "OR") and self.kind() not in stops:
@@ -509,6 +569,8 @@ class _P:
         raise ParseError(f"unexpected {k}")
 
     def group_items(self, stops):
+        if self._semi_ahead(stops):
+            return self._semi_list(stops)
         items = [self.item(stops | {"COMMA", "AND", "OR"})]
         conns = []
         while self.kind() in ("COMMA", "AND", "OR") and self.kind() not in stops:
@@ -577,6 +639,12 @@ def _value_token(v, ctx):
         return True, None
     if re.match(r"^[A-Z][A-Z0-9_]*$", v) or v in AGE_BANDS:
         return True, v
+    w = re.sub(r"\s+", " ", v.lower())
+    m = re.fullmatch(r"(?:in\s+the\s+|an?\s+|the\s+)?(.+?)(?:\s+(?:customer\s+segment|segment|customers?))?", w)
+    for cand in (w, m.group(1) if m else w):
+        for rx, val in PLAIN_ENUM:
+            if re.fullmatch(rx, cand):
+                return True, val
     return False, None
 
 
@@ -607,6 +675,43 @@ class LeafError(Exception):
     pass
 
 
+INT_FACTS = {"event.amount", "event.customer.account_age_days", "event.customer.last_active_days",
+             "event.customer.avg_monthly_out", "event.ref_seq", "account.balance", "txn.hour",
+             "txn.amount_pct_of_monthly_avg", "counterparty.first_seen_days", "counterparty.mins_since_beneficiary_add"}
+BOOL_FACTS = {"txn.geo_is_home", "counterparty.is_new", "counterparty.confirmed_fraud", "event.success"}
+
+
+def _fact_type(f):
+    if f in INT_FACTS:
+        return "int"
+    if f in BOOL_FACTS:
+        return "bool"
+    if f in FEATURES:
+        return "str" if FEATURES[f]["kind"] == "last" else "int"
+    if f in EVENT_FIELD_SET:
+        return "str"
+    return None
+
+
+def _vtype(v):
+    return "bool" if type(v) is bool else "int" if type(v) is int else "str" if type(v) is str else "other"
+
+
+def _type_ok(node, low):
+    ft = _fact_type(node.get("fact", ""))
+    op = node.get("op")
+    if ft is None or op == "is_missing":
+        return True
+    if re.search(r"\bthe\s+(?:number|string|boolean)\b", low):
+        return True                      # the desk named a deliberate type mismatch
+    if op in ("gt", "gte", "lt", "lte"):
+        return ft == "int"
+    if op == "contains_any":
+        return ft == "str"
+    vals = node.get("value") if op in ("in", "not_in") else [node.get("value")]
+    return all(_vtype(v) == ft for v in (vals or []))
+
+
 def make_leaf_parser(ctx, problems):
     def leaf(text):
         raw = text
@@ -615,7 +720,11 @@ def make_leaf_parser(ctx, problems):
         exp = _expand(s, ctx)
         low = exp.lower()
         try:
-            return _leaf(s, exp, low, ctx)
+            node = _leaf(s, exp, low, ctx)
+            named = bool(re.search(r"\bthe\s+(?:number|string|boolean)\b", getattr(ctx, "raw", ""), re.I))
+            if not node.get("_unparsed") and not named and not _type_ok(node, low):
+                problems.append(f"type mismatch: {node} from {raw!r}")
+            return node
         except LeafError as e:
             problems.append(f"leaf: {raw!r}: {e}")
             return {"fact": "unparsed." + re.sub(r"\W+", "_", low)[:40], "op": "eq", "value": True,
@@ -699,16 +808,9 @@ def _leaf(s, exp, low, ctx):
             return {"fact": fact, "op": "eq", "value": _coerce_enum(fact, val)}
 
     # --- "it's an MFS cash-out" -> event.type
-    m = re.match(r"^(?:it's|it\s+is|this\s+is|the\s+event\s+is|the\s+payment\s+is|this\s+event\s+is)\s+(?:an?\s+)?(.+?)$", low)
-    if m:
-        tw = _type_word(m.group(1))
-        if tw:
-            return {"fact": "event.type", "op": "eq", "value": tw}
-    m = re.match(r"^(?:it's|it\s+is|this\s+is|the\s+event\s+is)\s+not\s+(?:an?\s+)?(.+?)$", low)
-    if m:
-        tw = _type_word(m.group(1))
-        if tw:
-            return {"fact": "event.type", "op": "neq", "value": tw}
+    ts = _type_statement(low)
+    if ts:
+        return ts
 
     # --- boolean statements
     b = _boolean_statement(low)
@@ -793,6 +895,8 @@ def _boolean_statement(low):
         return {"fact": "counterparty.is_new", "op": "eq", "value": False}
     if re.search(r"confirmed\s+(?:as\s+)?(?:an?\s+)?fraud|fraudster", low):
         return {"fact": "counterparty.confirmed_fraud", "op": "eq", "value": not neg}
+    if re.search(r"(?:place|geo|city|location|district|where)\b.*\b(?:is|was|matches|equals)\b.*\b(?:usual|home)\s+(?:city|district|geo|place|location|town)", low):
+        return {"fact": "txn.geo_is_home", "op": "eq", "value": not neg}
     if re.search(r"\bhome\b", low) and re.search(r"\b(?:made|done|from|in|at|city|district|geo|place)\b", low):
         away = bool(re.search(r"away\s+from|outside|other\s+than|not\s+(?:in|at|from)", low))
         return {"fact": "txn.geo_is_home", "op": "eq", "value": not (neg or away)}
@@ -883,6 +987,11 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
         return "counterparty.is_new"
     if re.search(r"confirmed\s+(?:as\s+)?(?:an?\s+)?fraud|fraudster", s_all):
         return "counterparty.confirmed_fraud"
+    if re.search(r"(?:place|geo|city|location|district|where\s+(?:this|the)\s+event)\b.*\b(?:is|was|matches|equals)\b.*\b(?:usual|home)\s+(?:city|district|geo|place|location|town)|"
+                 r"same\s+as\s+(?:the\s+customer'?s?\s+|their\s+)?(?:usual|home)", s_all):
+        return "txn.geo_is_home"
+    if re.search(r"device\s+(?:that\s+)?(?:the\s+customer|they|the\s+account|it)\s+(?:moved|switched|changed)\s+(?:the\s+account\s+)?to", s_all):
+        return "f.new_device"
     if re.search(r"(?:made|done|sent|happened|is|was)\s+(?:from|in|at)\s+(?:the\s+customer'?s?\s+|their\s+)?(?:own\s+)?(?:usual\s+)?home|geo\s+is\s+(?:the\s+)?(?:customer'?s?\s+)?home|\bat\s+home\b|\bfrom\s+home\b|geo_is_home", s_all):
         return "txn.geo_is_home"
     if re.search(r"login\s+(?:worked|succeeded|was\s+successful)|whether\s+the\s+login|the\s+login\s+(?:worked|succeeded)", s_all):
@@ -998,6 +1107,10 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
         return "event.entry_mode"
     if re.search(r"biller|kind\s+of\s+bill|type\s+of\s+bill|bill\s+categor|what\s+kind\s+of\s+bill", s_all):
         return "event.biller_category"
+    if re.search(r"salary", s_all) and re.search(r"came\s+from|comes\s+from", s_all):
+        return "event.source"
+    if re.search(r"came\s+from|comes\s+from|country\s+of\s+origin|origin\s+country", s_all):
+        return "event.source_country"
     if re.search(r"source\s+country|remittance\s+came\s+from|country\s+(?:the|this)\s+remittance|sending\s+country|where\s+the\s+remittance", s_all):
         return "event.source_country"
     if re.search(r"who\s+paid\s+the\s+salary|salary\s+source|source\s+of\s+the\s+salary|employer|\bsource\b|paid\s+the\s+salary", s_all):
@@ -1006,7 +1119,8 @@ def _fact(subject, full_exp, full_low, ctx, hint=None):
         return "event.old_device_id"
     if re.search(r"new\s+device|device\s+after", s_all):
         return "event.new_device_id"
-    if re.search(r"reset\s+method|method|how\s+the\s+password\s+was\s+reset", s_all):
+    if re.search(r"reset\s+method|method|how\s+(?:the\s+|their\s+|this\s+)?(?:password|it)\s+was\s+reset|"
+                 r"\bway\s+(?:\w+\s+){0,3}(?:was|were|got|is)\s+reset", s_all):
         return "event.method"
     if re.search(r"beneficiar|saved\s+(?:as\s+(?:a|the)\s+)?payee|payee\s+(?:that\s+was\s+|who\s+was\s+)?(?:just\s+)?saved|"
                  r"account\s+(?:being\s+)?saved", s_all):
@@ -1116,6 +1230,7 @@ def parse_rule(text):
     problems = []
     ctx = Ctx()
     t = _normalize(text)
+    ctx.raw = t
     t = _protect_quotes(t, ctx)
     t = _protect_parens(t, ctx)
     decision, reason, freeze, stop, cond_text, p1 = _extract_outcome(t)
@@ -1134,7 +1249,7 @@ def parse_rule(text):
                 problems.append(f"trailing tokens {toks[parser.i:]}")
         except ParseError as e:
             problems.append(f"structure: {e}")
-            when = {"all": []}
+            when = {"any": []}          # never true: an unread rule must not fire on everything
     rule = {"when": when, "then": {"decision": decision, "reason": reason, "freeze": freeze}, "stop": stop}
     confident = not problems
     return rule, confident, problems
